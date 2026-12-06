@@ -67,8 +67,6 @@
 2026-12-06T13:43:45.858000+00:00 2026/12/06/[$LATEST]aa40efecc5414c7b9add0c80ecf80740 Using model: us.amazon.nova-lite-v1:0
 2026-12-06T13:43:47.136000+00:00 2026/12/06/[$LATEST]aa40efecc5414c7b9add0c80ecf80740 Bedrock response: {"output": {"message": {"content": [{"text": "AI（人工知能）は、コンピューターが人間の知能を模倣し、学習、推論、問題解決、自然言語処理などを行う技術です。データを分析し、パターンを認識することで、自動化された意思決定や知識の獲得が可能になります。AIは、様々な分野で応用され、人間の作業を補助し、効率化を推進しています。"}], "role": "assistant"}}, "stopReason": "end_turn", "usage": {"inputTokens": 14, "outputTokens": 96, "totalTokens": 110, "cacheReadInputTokenCount": 0, "cacheWriteInputTokenCount": 0}}
 2026-12-06T13:43:47.138000+00:00 2026/12/06/[$LATEST]aa40efecc5414c7b9add0c80ecf80740 REPORT RequestId: 8e0665a2-f2c9-4911-aa39-6ca1192b8afa    Duration: 3157.16 ms    Billed Duration: 3495 ms        Memory Size: 128 MB     Max Memory Used: 90 MB  Init Duration: 337.46 ms
-
-
 ```
 
 - 気づき・疑問：Terraformでは、実際にAWSリソースを作成する前に、planによって作成・変更・削除されるリソースを確認できることが分かった。また、Lambdaの実行環境やメモリ、タイムアウト、Bedrockへのアクセス権限まで事前に確認できるため、意図しない変更を防ぐうえで重要な仕組みだと感じた。
@@ -77,11 +75,70 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
-- 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
+- どこまで進んだか：基礎
+- やったこと：Terraformを用いてAWSにチャットアプリをデプロイし、ログイン認証、AIによる回答生成、未認証アクセスの拒否、Lambdaの実行ログを確認した。また、AWSリソースの構成を確認し、推論の月額費用を試算した。
 - AI ツールを使った箇所と、自分で確かめた範囲：
-- 気づき・疑問：
+
+  **1. 動作**
+  - 実行日時：2026年12月6日 22時43分頃（日本時間）
+  - 使用モデル：Amazon Nova Lite（us.amazon.nova-lite-v1:0）
+  - 入力トークン数：14
+  - 出力トークン数：96
+  - 合計トークン数：110
+  - Lambdaの実行時間：3157.16 ms
+  - 課金対象時間：3495 ms
+  - 最大メモリ使用量：90 MB（設定値128 MB）
+  - ログイン後に質問を送信し、正常に回答が返ることを確認した。
+
+  **2. 公開範囲**
+  - 画面はCloudFrontを通じてインターネットからアクセスできる。
+  - ログインできるのはallowed_emailsに登録された利用者に限られる。
+  - 一般利用者が自由にサインアップすることはできない。
+  - 認証情報なしでAPIを呼び出すとHTTP/2 401が返り、AIによる回答生成は利用できない。
+  - S3バケットへの直接の一般公開は禁止されている。
+
+  **3. 構成**
+  terraform state listを実行し、36個の管理対象リソースと8個のデータソースを確認した。
+
+  | AWSサービス | リソース | 役割 |
+  |---|---|---|
+  | CloudFront | aws_cloudfront_distribution.website | 画面の配信 |
+  | S3 | aws_s3_bucket.website | 画面ファイルの保存 |
+  | Cognito | aws_cognito_user_pool.chatbot | 利用者の認証 |
+  | API Gateway | aws_api_gateway_rest_api.chatbot | APIの入口 |
+  | Lambda | aws_lambda_function.chat | アプリの処理 |
+  | Bedrock | aws_iam_role_policy.chat_lambda_bedrock | Bedrockへのアクセス権限 |
+  | CloudWatch Logs | aws_cloudwatch_log_group.chat_lambda | ログの保存 |
+
+  Bedrockは既存のマネージドサービスを利用するため、モデル自体はTerraformの管理対象リソースには含まれない。
+
+  **4. 月額試算**
+  - 利用者数：100人
+  - 1人あたりの質問数：1日10回
+  - 月間利用日数：20日
+  - 月間質問数：100 × 10 × 20 = 20,000回
+  - 1回あたりの入力トークン数：14
+  - 1回あたりの出力トークン数：96
+  - 入力単価：100万トークンあたり0.06ドル
+  - 出力単価：100万トークンあたり0.24ドル
+
+  入力費用：20,000 × 14 × 0.06 ÷ 1,000,000 = 0.0168ドル
+
+  出力費用：20,000 × 96 × 0.24 ÷ 1,000,000 = 0.4608ドル
+
+  推論の月額：0.0168 + 0.4608 = 0.4776ドル
+
+  1ドル150円と仮定すると、約72円/月となる。
+
+  無料利用枠を差し引く前の推論費用であり、Lambda、API Gateway、CloudFront、S3、CloudWatch Logsなどの料金は含まない。無料利用枠の適用条件は未確認である。また、会話履歴が長くなると入力トークン数が増え、費用も増加すると考えられる。
+
+  料金参考資料：
+  - https://aws.amazon.com/bedrock/pricing/
+  - https://aws.amazon.com/blogs/machine-learning/effective-cost-optimization-strategies-for-amazon-bedrock/
+
+- AI ツールを使った箇所と、自分で確かめた範囲：ChatGPTを利用して、コマンドの実行手順、エラーへの対処、ログの読み方、AWSリソースの役割の整理、料金調査、月額費用の計算、提出用文章の作成を行った。自分でターミナルのコマンドを実行し、Terraformのplanとapplyの結果、ブラウザでのログインと回答生成、HTTP 401、Lambdaのログ、リソース一覧、使用モデルを確認した。料金単価はAIによる調査結果を利用した。
+
+- 気づき・疑問：チャットアプリをクラウド上で動かすためには、AIモデルだけでなく、画面配信、認証、API、処理、ログ管理など複数のサービスが必要であることが分かった。また、Terraformによってこれらのリソースを一括管理できることや、認証によって利用者を制限する重要性を理解した。月額費用の試算を通じて、利用者数や質問回数、トークン数によって費用が変化するため、実際の利用状況を把握することが重要だと感じた。
 
 ### 実装 の記録
 
